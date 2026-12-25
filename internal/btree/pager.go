@@ -7,35 +7,35 @@ import (
 	"os"
 )
 
-const PageSize = 4096
+const pageSize = 4096
 
-var ErrPageNotFound = errors.New("page not found")
+var errPageNotFound = errors.New("page not found")
 
-// PageID is uint32 because
+// pageID is uint32 because
 // it gives 16 TB per file, postgres uses uint32 as well
 // 8 + 4 = 12 bytes per entry, about 341 children per page
-type PageID uint32
+type pageID uint32
 
-type Pager struct {
+type pager struct {
 	file      *os.File
 	pageCount uint32
 }
 
-func (p *Pager) getOffset(id PageID) int64 {
-	return int64(id) * PageSize
+func (p *pager) getOffset(id pageID) int64 {
+	return int64(id) * pageSize
 }
 
-func (p *Pager) Close() error {
+func (p *pager) close() error {
 	return p.file.Close()
 }
 
-func (p *Pager) Sync() error {
+func (p *pager) sync() error {
 	return p.file.Sync()
 }
 
-func (p *Pager) Allocate() (PageID, error) {
-	buf := make([]byte, PageSize)
-	id := PageID(p.pageCount)
+func (p *pager) allocate() (pageID, error) {
+	buf := make([]byte, pageSize)
+	id := pageID(p.pageCount)
 	_, err := p.file.WriteAt(buf, p.getOffset(id))
 	if err != nil {
 		return id, fmt.Errorf("failed to allocate new page at pageID %v: %w", id, err)
@@ -44,11 +44,11 @@ func (p *Pager) Allocate() (PageID, error) {
 	return id, nil
 }
 
-func (p *Pager) ReadPage(id PageID) ([]byte, error) {
+func (p *pager) readPage(id pageID) ([]byte, error) {
 	if uint32(id) >= p.pageCount {
-		return nil, fmt.Errorf("failed to find page at pageID %v: %w", id, ErrPageNotFound)
+		return nil, fmt.Errorf("failed to find page at pageID %v: %w", id, errPageNotFound)
 	}
-	buf := make([]byte, PageSize)
+	buf := make([]byte, pageSize)
 	_, err := p.file.ReadAt(buf, p.getOffset(id))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read page at pageID %v: %w", id, err)
@@ -56,12 +56,12 @@ func (p *Pager) ReadPage(id PageID) ([]byte, error) {
 	return buf, nil
 }
 
-func (p *Pager) WritePage(id PageID, data []byte) error {
+func (p *pager) writePage(id pageID, data []byte) error {
 	if uint32(id) >= p.pageCount {
-		return fmt.Errorf("failed to find page at pageID %v: %w", id, ErrPageNotFound)
+		return fmt.Errorf("failed to find page at pageID %v: %w", id, errPageNotFound)
 	}
-	if len(data) != PageSize {
-		return fmt.Errorf("write page length %v with pageID %v, want %v", len(data), id, PageSize)
+	if len(data) != pageSize {
+		return fmt.Errorf("write page length %v with pageID %v, want %v", len(data), id, pageSize)
 	}
 	_, err := p.file.WriteAt(data, p.getOffset(id))
 	if err != nil {
@@ -70,7 +70,7 @@ func (p *Pager) WritePage(id PageID, data []byte) error {
 	return nil
 }
 
-func OpenPager(path string) (*Pager, error) {
+func openPager(path string) (*pager, error) {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open a file %v: %w", path, err)
@@ -81,14 +81,14 @@ func OpenPager(path string) (*Pager, error) {
 		_ = file.Close()
 		return nil, fmt.Errorf("failed to get stats of the file %v: %w", path, err)
 	}
-	if info.Size()%PageSize != 0 {
+	if info.Size()%pageSize != 0 {
 		_ = file.Close()
-		return nil, fmt.Errorf("failed to recognize file %v, page size is not multiple of %v", path, PageSize)
+		return nil, fmt.Errorf("failed to recognize file %v, page size is not multiple of %v", path, pageSize)
 	}
-	pageCount := uint32(info.Size() / PageSize)
-	p := &Pager{file, pageCount}
+	pageCount := uint32(info.Size() / pageSize)
+	p := &pager{file, pageCount}
 	if p.pageCount == 0 {
-		_, err := p.Allocate()
+		_, err := p.allocate()
 		if err != nil {
 			_ = file.Close()
 			return nil, err
