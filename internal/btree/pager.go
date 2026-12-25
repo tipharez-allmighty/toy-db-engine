@@ -2,11 +2,14 @@
 package btree
 
 import (
+	"errors"
 	"fmt"
 	"os"
 )
 
 const PageSize = 4096
+
+var ErrPageNotFound = errors.New("page not found")
 
 // PageID is uint32 because
 // it gives 16 TB per file, postgres uses uint32 as well
@@ -18,20 +21,53 @@ type Pager struct {
 	pageCount uint32
 }
 
-func (p *Pager) Allocate() (PageID, error) {
-	buf := make([]byte, PageSize)
-	pageID := PageID(p.pageCount)
-	offset := int64(pageID) * PageSize
-	_, err := p.file.WriteAt(buf, offset)
-	if err != nil {
-		return pageID, fmt.Errorf("failed to allocate new page at pageID %v: %w", pageID, err)
-	}
-	p.pageCount++
-	return pageID, nil
+func (p *Pager) getOffset(id PageID) int64 {
+	return int64(id) * PageSize
 }
 
 func (p *Pager) Close() error {
 	return p.file.Close()
+}
+
+func (p *Pager) Sync() error {
+	return p.file.Sync()
+}
+
+func (p *Pager) Allocate() (PageID, error) {
+	buf := make([]byte, PageSize)
+	id := PageID(p.pageCount)
+	_, err := p.file.WriteAt(buf, p.getOffset(id))
+	if err != nil {
+		return id, fmt.Errorf("failed to allocate new page at pageID %v: %w", id, err)
+	}
+	p.pageCount++
+	return id, nil
+}
+
+func (p *Pager) ReadPage(id PageID) ([]byte, error) {
+	if uint32(id) >= p.pageCount {
+		return nil, fmt.Errorf("failed to find page at pageID %v: %w", id, ErrPageNotFound)
+	}
+	buf := make([]byte, PageSize)
+	_, err := p.file.ReadAt(buf, p.getOffset(id))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read page at pageID %v: %w", id, err)
+	}
+	return buf, nil
+}
+
+func (p *Pager) WritePage(id PageID, data []byte) error {
+	if uint32(id) >= p.pageCount {
+		return fmt.Errorf("failed to find page at pageID %v: %w", id, ErrPageNotFound)
+	}
+	if len(data) != PageSize {
+		return fmt.Errorf("write page length %v with pageID %v, want %v", len(data), id, PageSize)
+	}
+	_, err := p.file.WriteAt(data, p.getOffset(id))
+	if err != nil {
+		return fmt.Errorf("failed to write pageID %v: %w", id, err)
+	}
+	return nil
 }
 
 func OpenPager(path string) (*Pager, error) {
@@ -47,7 +83,7 @@ func OpenPager(path string) (*Pager, error) {
 	}
 	if info.Size()%PageSize != 0 {
 		file.Close()
-		return nil, fmt.Errorf("failed to recognzie file %v, page size is not multiple of %v", path, PageSize)
+		return nil, fmt.Errorf("failed to recognize file %v, page size is not multiple of %v", path, PageSize)
 	}
 	pageCount := uint32(info.Size() / PageSize)
 	p := &Pager{file, pageCount}
