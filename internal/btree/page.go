@@ -18,7 +18,7 @@ type page struct {
 	data []byte
 }
 
-func (p *page) cellStart() uint16 {
+func (p *page) getCellStart() uint16 {
 	return binary.LittleEndian.Uint16(p.data[2:4])
 }
 
@@ -26,7 +26,7 @@ func (p *page) setCellStart(n uint16) {
 	binary.LittleEndian.PutUint16(p.data[2:4], n)
 }
 
-func (p *page) cellCount() uint16 {
+func (p *page) getCellCount() uint16 {
 	return binary.LittleEndian.Uint16(p.data[0:2])
 }
 
@@ -35,8 +35,18 @@ func (p *page) setCellCount(n uint16) {
 }
 
 func (p *page) getFreeSpace() int {
-	slotsEnd := headerSize + int(p.cellCount())*slotSize
-	return int(p.cellStart()) - slotsEnd
+	slotsEnd := headerSize + int(p.getCellCount())*slotSize
+	return int(p.getCellStart()) - slotsEnd
+}
+
+func (p *page) getSlot(i int) uint16 {
+	pos := headerSize + i*slotSize
+	return binary.LittleEndian.Uint16(p.data[pos : pos+slotSize])
+}
+
+func (p *page) setSlot(i int, offset uint16) {
+	pos := headerSize + i*slotSize
+	binary.LittleEndian.PutUint16(p.data[pos:pos+slotSize], offset)
 }
 
 func newPage() *page {

@@ -15,3 +15,18 @@ func TestPage(t *testing.T) {
 		t.Fatalf("got %v free bytes, want 4089", got)
 	}
 }
+
+func TestSlots(t *testing.T) {
+	p := newPage()
+	p.setSlot(0, 4090)
+	p.setSlot(1, 4000)
+	if got := p.getSlot(0); got != 4090 {
+		t.Fatalf("slot got %v, want 4090", got)
+	}
+	if got := p.getSlot(1); got != 4000 {
+		t.Fatalf("slot got %v, want 4000", got)
+	}
+	if got := p.getCellStart(); got != pageSize {
+		t.Fatalf("cell start got %v, want %v", got, pageSize)
+	}
+}
