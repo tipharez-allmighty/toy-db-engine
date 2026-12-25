@@ -78,11 +78,11 @@ func OpenPager(path string) (*Pager, error) {
 
 	info, err := file.Stat()
 	if err != nil {
-		file.Close()
+		_ = file.Close()
 		return nil, fmt.Errorf("failed to get stats of the file %v: %w", path, err)
 	}
 	if info.Size()%PageSize != 0 {
-		file.Close()
+		_ = file.Close()
 		return nil, fmt.Errorf("failed to recognize file %v, page size is not multiple of %v", path, PageSize)
 	}
 	pageCount := uint32(info.Size() / PageSize)
@@ -90,7 +90,7 @@ func OpenPager(path string) (*Pager, error) {
 	if p.pageCount == 0 {
 		_, err := p.Allocate()
 		if err != nil {
-			file.Close()
+			_ = file.Close()
 			return nil, err
 		}
 	}

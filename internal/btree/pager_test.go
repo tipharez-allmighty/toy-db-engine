@@ -24,7 +24,9 @@ func TestPagerPersists(t *testing.T) {
 	if err := p.WritePage(id, data); err != nil {
 		t.Fatal(err)
 	}
-	p.Close()
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
 	p, err = OpenPager(path)
 	if err != nil {
 		t.Fatal(err)
@@ -41,5 +43,7 @@ func TestPagerPersists(t *testing.T) {
 	if !errors.Is(err, ErrPageNotFound) {
 		t.Fatal("wrong error for unexsitng id")
 	}
-	p.Close()
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
