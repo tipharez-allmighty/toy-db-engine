@@ -1,6 +1,7 @@
 package btree
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -100,6 +101,23 @@ func (p *page) getCell(i int) (key, value []byte) {
 	offset += keyLen
 	value = p.data[offset : offset+valueLen]
 	return key, value
+}
+
+func (p *page) search(key []byte) (int, bool) {
+	cellCount := int(p.getCellCount())
+	for i := range cellCount {
+		cellKey, _ := p.getCell(i)
+		cmp := bytes.Compare(cellKey, key)
+		switch {
+		case cmp == 0:
+			return i, true
+		case cmp > 0:
+			return i, false
+		case cmp < 0:
+			continue
+		}
+	}
+	return cellCount, false
 }
 
 func newPage() *page {

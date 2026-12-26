@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+type record struct {
+	key, value []byte
+}
+
+var testRecords = []record{
+	{[]byte("1"), []byte("one")},
+	{[]byte("2"), []byte("two")},
+	{[]byte("5"), []byte("five")},
+}
+
+func appendTestRecords(t *testing.T, p *page, records []record) {
+	t.Helper()
+	for _, record := range records {
+		if err := p.appendCell(record.key, record.value); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestPage(t *testing.T) {
 	p := newPage()
 	if got := p.getFreeSpace(); got != 4092 {
@@ -68,19 +87,28 @@ func TestCellAppend(t *testing.T) {
 
 func TestGetCell(t *testing.T) {
 	p := newPage()
-	records := []struct{ key, value []byte }{
-		{[]byte("1"), []byte("one")},
-		{[]byte("2"), []byte("two")},
-	}
-	for _, record := range records {
-		if err := p.appendCell(record.key, record.value); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for i, record := range records {
+	appendTestRecords(t, p, testRecords)
+	for i, record := range testRecords {
 		storedKey, storedVal := p.getCell(i)
 		if !bytes.Equal(record.key, storedKey) || !bytes.Equal(record.value, storedVal) {
 			t.Fatalf("got %s:%s, want %s:%s", storedKey, storedVal, record.key, record.value)
 		}
+	}
+}
+
+func TestCellSearch(t *testing.T) {
+	p := newPage()
+	appendTestRecords(t, p, testRecords)
+	i, found := p.search(testRecords[0].key)
+	if i != 0 || !found {
+		t.Fatalf("failed to find key %s or index %d !=0", testRecords[0].key, i)
+	}
+	i, found = p.search([]byte("3"))
+	if i != 2 || found {
+		t.Fatalf("wrong position for insertion %v != 2 or found value where should not: found = %v", i, found)
+	}
+	i, found = p.search([]byte("9"))
+	if i != int(p.getCellCount()) || found {
+		t.Fatalf("i = %d, want i = %d for key %s", i, p.getCellCount(), []byte("9"))
 	}
 }
