@@ -12,11 +12,11 @@ func TestPage(t *testing.T) {
 		t.Fatalf("wrong size, new page should have 4 byte header %v != 4096 - 4", got)
 	}
 	p.setCellCount(1)
-	p.setCellStart(4095)
+	p.setCellStart(4090)
 	// slotsEnd = 4 + 1 × 2 = 6
-	// free     = 4095 - 6  = 4089
-	if got := p.getFreeSpace(); got != 4089 {
-		t.Fatalf("got %v free bytes, want 4089", got)
+	// free     = 4090 - 6  = 4084
+	if got := p.getFreeSpace(); got != 4084 {
+		t.Fatalf("got %v free bytes, want 4084", got)
 	}
 }
 
@@ -63,5 +63,24 @@ func TestCellAppend(t *testing.T) {
 	}
 	if cellCount := p.getCellCount(); cellCount != 2 {
 		t.Fatalf("page is full, cell count %v, want 2", cellCount)
+	}
+}
+
+func TestGetCell(t *testing.T) {
+	p := newPage()
+	records := []struct{ key, value []byte }{
+		{[]byte("1"), []byte("one")},
+		{[]byte("2"), []byte("two")},
+	}
+	for _, record := range records {
+		if err := p.appendCell(record.key, record.value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, record := range records {
+		storedKey, storedVal := p.getCell(i)
+		if !bytes.Equal(record.key, storedKey) || !bytes.Equal(record.value, storedVal) {
+			t.Fatalf("got %s:%s, want %s:%s", storedKey, storedVal, record.key, record.value)
+		}
 	}
 }

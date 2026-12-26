@@ -3,6 +3,7 @@ package btree
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 )
 
 const (
@@ -83,6 +84,22 @@ func (p *page) appendCell(key, value []byte) error {
 	p.setCellCount(p.getCellCount() + 1)
 	p.setCellStart(cellStart)
 	return nil
+}
+
+func (p *page) getCell(i int) (key, value []byte) {
+	cellCount := p.getCellCount()
+	if i < 0 || i >= int(cellCount) {
+		panic(fmt.Sprintf("cell %v is out of range, page has %v", i, cellCount))
+	}
+	offset := p.getSlot(i)
+	keyLen := binary.LittleEndian.Uint16(p.data[offset : offset+2])
+	offset += 2
+	valueLen := binary.LittleEndian.Uint16(p.data[offset : offset+2])
+	offset += 2
+	key = p.data[offset : offset+keyLen]
+	offset += keyLen
+	value = p.data[offset : offset+valueLen]
+	return key, value
 }
 
 func newPage() *page {
