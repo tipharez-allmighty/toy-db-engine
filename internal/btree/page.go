@@ -1,10 +1,20 @@
 package btree
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"errors"
+)
 
 const (
-	headerSize = 4
-	slotSize   = 2
+	headerSize     = 4
+	slotSize       = 2
+	cellHeaderSize = 4
+	pageSize       = 4096
+)
+
+var (
+	errPageNotFound = errors.New("page not found")
+	errPageFull     = errors.New("page is full")
 )
 
 // Page layout:
@@ -47,6 +57,32 @@ func (p *page) getSlot(i int) uint16 {
 func (p *page) setSlot(i int, offset uint16) {
 	pos := headerSize + i*slotSize
 	binary.LittleEndian.PutUint16(p.data[pos:pos+slotSize], offset)
+}
+
+func (p *page) putBytes(data []byte, offset uint16) uint16 {
+	return uint16(copy(p.data[offset:], data))
+}
+
+func (p *page) appendCell(key, value []byte) error {
+	// | keyLen (2) | valueLen (2) | key | value |
+	recordSize := cellHeaderSize + len(key) + len(value)
+	if recordSize+slotSize > p.getFreeSpace() {
+		return errPageFull
+	}
+	cellStart := p.getCellStart() - uint16(recordSize)
+	keyLen := uint16(len(key))
+	valueLen := uint16(len(value))
+	offset := cellStart
+	binary.LittleEndian.PutUint16(p.data[offset:], keyLen)
+	offset += 2
+	binary.LittleEndian.PutUint16(p.data[offset:], valueLen)
+	offset += 2
+	offset += p.putBytes(key, offset)
+	p.putBytes(value, offset)
+	p.setSlot(int(p.getCellCount()), cellStart)
+	p.setCellCount(p.getCellCount() + 1)
+	p.setCellStart(cellStart)
+	return nil
 }
 
 func newPage() *page {

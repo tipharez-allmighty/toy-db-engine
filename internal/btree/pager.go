@@ -2,14 +2,9 @@
 package btree
 
 import (
-	"errors"
 	"fmt"
 	"os"
 )
-
-const pageSize = 4096
-
-var errPageNotFound = errors.New("page not found")
 
 // pageID is uint32 because
 // it gives 16 TB per file, postgres uses uint32 as well
