@@ -118,6 +118,34 @@ func TestInsertOrder(t *testing.T) {
 	}
 }
 
+func TestDelete(t *testing.T) {
+	p := newPage()
+	insertTestRecords(t, p, testRecords)
+	isDeleted := p.delete([]byte("three"))
+	if isDeleted {
+		t.Fatal("deleted unexisting record")
+	}
+	delKey := testRecords[0].key
+	isDeleted = p.delete(delKey)
+	if !isDeleted {
+		t.Fatalf("failed to delet existing value %s", delKey)
+	}
+	_, found := p.search(delKey)
+	if found {
+		t.Fatalf("found key %s that should have been deleted", delKey)
+	}
+	cutRecords := testRecords[1:]
+	if got := int(p.getCellCount()); got != len(cutRecords) {
+		t.Fatalf("cell count is %v, want %v", got, len(cutRecords))
+	}
+	for i, record := range cutRecords {
+		key, val := p.getCell(i)
+		if !bytes.Equal(key, record.key) || !bytes.Equal(val, record.value) {
+			t.Fatalf("get wrong key value pair from the cell %s:%s, want %s:%s", key, val, record.key, record.value)
+		}
+	}
+}
+
 func TestGetCell(t *testing.T) {
 	p := newPage()
 	insertTestRecords(t, p, testRecords)

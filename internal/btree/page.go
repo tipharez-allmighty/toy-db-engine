@@ -99,6 +99,20 @@ func (p *page) insert(key, value []byte) error {
 	return nil
 }
 
+func (p *page) delete(key []byte) bool {
+	pos, found := p.search(key)
+	if !found {
+		return false
+	}
+	cellCount := int(p.getCellCount())
+	for i := pos; i < cellCount-1; i++ {
+		oldSlotOffset := p.getSlot(i + 1)
+		p.setSlot(i, oldSlotOffset)
+	}
+	p.setCellCount(p.getCellCount() - 1)
+	return true
+}
+
 func (p *page) getCell(i int) (key, value []byte) {
 	cellCount := p.getCellCount()
 	if i < 0 || i >= int(cellCount) {
