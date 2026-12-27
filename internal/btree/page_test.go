@@ -3,6 +3,7 @@ package btree
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -16,10 +17,10 @@ var testRecords = []record{
 	{[]byte("5"), []byte("five")},
 }
 
-func appendTestRecords(t *testing.T, p *page, records []record) {
+func insertTestRecords(t *testing.T, p *page, records []record) {
 	t.Helper()
 	for _, record := range records {
-		if err := p.appendCell(record.key, record.value); err != nil {
+		if err := p.insert(record.key, record.value); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -54,9 +55,9 @@ func TestSlots(t *testing.T) {
 	}
 }
 
-func TestCellAppend(t *testing.T) {
+func TestInsert(t *testing.T) {
 	p := newPage()
-	if err := p.appendCell([]byte("a"), []byte("1")); err != nil {
+	if err := p.insert([]byte("a"), []byte("1")); err != nil {
 		t.Fatal(err)
 	}
 	if slot := p.getSlot(0); slot != 4090 {
@@ -66,7 +67,7 @@ func TestCellAppend(t *testing.T) {
 	if data := p.data[4090:]; !bytes.Equal(data, want) {
 		t.Fatalf("record doesnt match: got %v want %v", data, want)
 	}
-	if err := p.appendCell([]byte("b"), []byte("2")); err != nil {
+	if err := p.insert([]byte("b"), []byte("2")); err != nil {
 		t.Fatal(err)
 	}
 	if slot := p.getSlot(1); slot != 4084 {
@@ -76,7 +77,7 @@ func TestCellAppend(t *testing.T) {
 		t.Fatalf("cell count is %v, want 2", cellCount)
 	}
 	bigVal := make([]byte, pageSize)
-	err := p.appendCell([]byte("c"), bigVal)
+	err := p.insert([]byte("c"), bigVal)
 	if !errors.Is(err, errPageFull) {
 		t.Fatalf("want errPageFull, got %v", err)
 	}
@@ -85,9 +86,41 @@ func TestCellAppend(t *testing.T) {
 	}
 }
 
+func TestInsertOrder(t *testing.T) {
+	p := newPage()
+	reversedRecords := slices.Clone(testRecords)
+	slices.Reverse(reversedRecords)
+	insertTestRecords(t, p, reversedRecords)
+	oldKey := reversedRecords[0].key
+	newVal := []byte("some_new_value")
+	if err := p.insert(oldKey, newVal); err != nil {
+		t.Fatal(err)
+	}
+	i, found := p.search(oldKey)
+	if !found {
+		t.Fatalf("failed to find inserted key %v", oldKey)
+	}
+	if _, val := p.getCell(i); !bytes.Equal(val, newVal) {
+		t.Fatalf("value is %s, want %s", val, newVal)
+	}
+	cellCount := int(p.getCellCount())
+	recLen := len(reversedRecords)
+	if cellCount != recLen {
+		t.Fatalf("cel count is %v, want %v", cellCount, recLen)
+	}
+	sorted := make([]string, recLen)
+	for i := range recLen {
+		key, _ := p.getCell(i)
+		sorted[i] = string(key)
+	}
+	if !slices.IsSorted(sorted) {
+		t.Fatalf("failed to preserve sorted slots: got %v", sorted)
+	}
+}
+
 func TestGetCell(t *testing.T) {
 	p := newPage()
-	appendTestRecords(t, p, testRecords)
+	insertTestRecords(t, p, testRecords)
 	for i, record := range testRecords {
 		storedKey, storedVal := p.getCell(i)
 		if !bytes.Equal(record.key, storedKey) || !bytes.Equal(record.value, storedVal) {
@@ -98,7 +131,7 @@ func TestGetCell(t *testing.T) {
 
 func TestCellSearch(t *testing.T) {
 	p := newPage()
-	appendTestRecords(t, p, testRecords)
+	insertTestRecords(t, p, testRecords)
 	i, found := p.search(testRecords[0].key)
 	if i != 0 || !found {
 		t.Fatalf("failed to find key %s or index %d !=0", testRecords[0].key, i)

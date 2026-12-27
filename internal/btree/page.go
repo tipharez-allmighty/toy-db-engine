@@ -65,10 +65,16 @@ func (p *page) putBytes(data []byte, offset uint16) uint16 {
 	return uint16(copy(p.data[offset:], data))
 }
 
-func (p *page) appendCell(key, value []byte) error {
-	// | keyLen (2) | valueLen (2) | key | value |
+func (p *page) insert(key, value []byte) error {
+	// Adds value and change offset in the slot, here defragmentation problem comes in
+	// that will be cleaned in later code
+	pos, found := p.search(key)
 	recordSize := cellHeaderSize + len(key) + len(value)
-	if recordSize+slotSize > p.getFreeSpace() {
+	spaceNeeded := recordSize
+	if !found {
+		spaceNeeded += slotSize
+	}
+	if spaceNeeded > p.getFreeSpace() {
 		return errPageFull
 	}
 	cellStart := p.getCellStart() - uint16(recordSize)
@@ -81,8 +87,14 @@ func (p *page) appendCell(key, value []byte) error {
 	offset += 2
 	offset += p.putBytes(key, offset)
 	p.putBytes(value, offset)
-	p.setSlot(int(p.getCellCount()), cellStart)
-	p.setCellCount(p.getCellCount() + 1)
+	if !found {
+		for i := int(p.getCellCount()); i > pos; i-- {
+			oldSlotOffset := p.getSlot(i - 1)
+			p.setSlot(i, oldSlotOffset)
+		}
+		p.setCellCount(p.getCellCount() + 1)
+	}
+	p.setSlot(pos, cellStart)
 	p.setCellStart(cellStart)
 	return nil
 }
