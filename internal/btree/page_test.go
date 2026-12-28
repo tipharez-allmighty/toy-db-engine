@@ -118,6 +118,47 @@ func TestInsertOrder(t *testing.T) {
 	}
 }
 
+func TestInsertDefragment(t *testing.T) {
+	p := newPage()
+	bigVal := bytes.Repeat([]byte("x"), 3000)
+	if err := p.insert([]byte("a"), bigVal); err != nil {
+		t.Fatal(err)
+	}
+	isDeleted := p.delete([]byte("a"))
+	if !isDeleted {
+		t.Fatalf("failed to delete existing key %s", []byte("a"))
+	}
+	smallKeyToPreserve := []byte("b")
+	smallVal := []byte("small_value")
+	if err := p.insert(smallKeyToPreserve, smallVal); err != nil {
+		t.Fatal(err)
+	}
+	bigKeyToPreserve := []byte("c")
+	if err := p.insert(bigKeyToPreserve, bigVal); err != nil {
+		if errors.Is(err, errPageFull) {
+			t.Fatalf("failed to defragment page: %v", err)
+		} else {
+			t.Fatal(err)
+		}
+	}
+	i, found := p.search(smallKeyToPreserve)
+	if !found {
+		t.Fatalf("failed to find inserted small key: %s", smallKeyToPreserve)
+	}
+	storedKey, storedVal := p.getCell(i)
+	if !bytes.Equal(smallKeyToPreserve, storedKey) || !bytes.Equal(smallVal, storedVal) {
+		t.Fatalf("failed to preserve small key value pair: got %s:%s, want %s:%s", storedKey, storedVal, smallKeyToPreserve, smallVal)
+	}
+	i, found = p.search(bigKeyToPreserve)
+	if !found {
+		t.Fatalf("failed to find inserted big key: %s", bigKeyToPreserve)
+	}
+	storedKey, storedVal = p.getCell(i)
+	if !bytes.Equal(bigKeyToPreserve, storedKey) || !bytes.Equal(bigVal, storedVal) {
+		t.Fatalf("failed to preserve big key value pair: got %s:%s, want %s:%s", storedKey, storedVal, bigKeyToPreserve, bigVal)
+	}
+}
+
 func TestDelete(t *testing.T) {
 	p := newPage()
 	insertTestRecords(t, p, testRecords)

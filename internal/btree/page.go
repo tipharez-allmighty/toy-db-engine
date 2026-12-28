@@ -65,9 +65,16 @@ func (p *page) putBytes(data []byte, offset uint16) uint16 {
 	return uint16(copy(p.data[offset:], data))
 }
 
+func (p *page) getFreeSpaceAfterDefragment() int {
+	free := pageSize - headerSize
+	for i := range int(p.getCellCount()) {
+		key, val := p.getCell(i)
+		free -= slotSize + cellHeaderSize + len(key) + len(val)
+	}
+	return free
+}
+
 func (p *page) insert(key, value []byte) error {
-	// Adds value and change offset in the slot, here defragmentation problem comes in
-	// that will be cleaned in later code
 	pos, found := p.search(key)
 	recordSize := cellHeaderSize + len(key) + len(value)
 	spaceNeeded := recordSize
@@ -75,7 +82,12 @@ func (p *page) insert(key, value []byte) error {
 		spaceNeeded += slotSize
 	}
 	if spaceNeeded > p.getFreeSpace() {
-		return errPageFull
+		if spaceNeeded > p.getFreeSpaceAfterDefragment() {
+			return errPageFull
+		}
+		if err := p.defragment(); err != nil {
+			return err
+		}
 	}
 	cellStart := p.getCellStart() - uint16(recordSize)
 	keyLen := uint16(len(key))
@@ -144,6 +156,19 @@ func (p *page) search(key []byte) (int, bool) {
 		}
 	}
 	return cellCount, false
+}
+
+func (p *page) defragment() error {
+	buffPage := newPage()
+	cellCount := int(p.getCellCount())
+	for i := range cellCount {
+		key, val := p.getCell(i)
+		if err := buffPage.insert(key, val); err != nil {
+			return err
+		}
+	}
+	copy(p.data, buffPage.data)
+	return nil
 }
 
 func newPage() *page {
