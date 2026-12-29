@@ -63,6 +63,12 @@ type Btree struct {
 	root  pageID
 }
 
+func (b *Btree) Close() error {
+	syncErr := b.pager.sync()
+	closeErr := b.pager.close()
+	return errors.Join(syncErr, closeErr)
+}
+
 func OpenBtree(path string) (tree *Btree, err error) {
 	p, err := openPager(path)
 	if err != nil {
@@ -96,4 +102,30 @@ func OpenBtree(path string) (tree *Btree, err error) {
 		return nil, err
 	}
 	return &Btree{p, m.root}, nil
+}
+
+func (b *Btree) Get(key []byte) ([]byte, error) {
+	data, err := b.pager.readPage(b.root)
+	if err != nil {
+		return nil, err
+	}
+	p := &page{data}
+	i, found := p.search(key)
+	if !found {
+		return nil, ErrKeyNotFound
+	}
+	_, val := p.getCell(i)
+	return val, nil
+}
+
+func (b *Btree) Put(key, value []byte) error {
+	data, err := b.pager.readPage(b.root)
+	if err != nil {
+		return err
+	}
+	p := &page{data}
+	if err := p.insert(key, value); err != nil {
+		return err
+	}
+	return b.pager.writePage(b.root, p.data)
 }

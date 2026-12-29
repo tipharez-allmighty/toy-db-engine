@@ -8,10 +8,14 @@ import (
 )
 
 const (
-	headerSize     = 4
-	slotSize       = 2
-	cellHeaderSize = 4
-	pageSize       = 4096
+	cellCountOffset = 0
+	cellStartOffset = 2
+	pageTypeOffset  = 4
+	nextLeafOffset  = 6
+	headerSize      = 10
+	slotSize        = 2
+	cellHeaderSize  = 4
+	pageSize        = 4096
 )
 
 var (
@@ -23,7 +27,9 @@ var (
 //
 //	0-1  cellCount  number of records
 //	2-3  cellStart  where the records begin
-//	4-   slots, 2 bytes each, in key order
+//	4-5  pageType   0 = leaf, 1 = internal
+//	6-9  nextLeaf   page ID of the next leaf, 0 = none
+//	10-  slots, 2 bytes each, in key order
 //	...  free space
 //	...  records, up to the end of the page
 type page struct {
@@ -31,19 +37,35 @@ type page struct {
 }
 
 func (p *page) getCellStart() uint16 {
-	return binary.LittleEndian.Uint16(p.data[2:4])
+	return binary.LittleEndian.Uint16(p.data[cellStartOffset:])
 }
 
 func (p *page) setCellStart(n uint16) {
-	binary.LittleEndian.PutUint16(p.data[2:4], n)
+	binary.LittleEndian.PutUint16(p.data[cellStartOffset:], n)
 }
 
 func (p *page) getCellCount() uint16 {
-	return binary.LittleEndian.Uint16(p.data[0:2])
+	return binary.LittleEndian.Uint16(p.data[cellCountOffset:])
 }
 
 func (p *page) setCellCount(n uint16) {
-	binary.LittleEndian.PutUint16(p.data[0:2], n)
+	binary.LittleEndian.PutUint16(p.data[cellCountOffset:], n)
+}
+
+func (p *page) getPageType() uint16 {
+	return binary.LittleEndian.Uint16(p.data[pageTypeOffset:])
+}
+
+func (p *page) setPageType(t uint16) {
+	binary.LittleEndian.PutUint16(p.data[pageTypeOffset:], t)
+}
+
+func (p *page) getNextLeaf() pageID {
+	return pageID(binary.LittleEndian.Uint32(p.data[nextLeafOffset:]))
+}
+
+func (p *page) setNextLeaf(id pageID) {
+	binary.LittleEndian.PutUint32(p.data[nextLeafOffset:], uint32(id))
 }
 
 func (p *page) getFreeSpace() int {
@@ -160,6 +182,8 @@ func (p *page) search(key []byte) (int, bool) {
 
 func (p *page) defragment() error {
 	buffPage := newPage()
+	buffPage.setPageType(p.getPageType())
+	buffPage.setNextLeaf(p.getNextLeaf())
 	cellCount := int(p.getCellCount())
 	for i := range cellCount {
 		key, val := p.getCell(i)
@@ -169,6 +193,24 @@ func (p *page) defragment() error {
 	}
 	copy(p.data, buffPage.data)
 	return nil
+}
+
+func (p *page) split() (*page, error) {
+	right := newPage()
+	cellCount := int(p.getCellCount())
+	middle := cellCount / 2
+	for i := middle; i < cellCount; i++ {
+		key, val := p.getCell(i)
+		if err := right.insert(key, val); err != nil {
+			return nil, err
+		}
+	}
+	p.setCellCount(uint16(middle))
+	right.setPageType(p.getPageType())
+	if err := p.defragment(); err != nil {
+		return nil, err
+	}
+	return right, nil
 }
 
 func newPage() *page {

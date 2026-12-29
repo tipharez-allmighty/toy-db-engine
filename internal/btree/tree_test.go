@@ -32,7 +32,40 @@ func TestOpenBtree(t *testing.T) {
 		if tree.root != 1 {
 			t.Fatalf("root is %v, want 1: after opening %v time(s)", tree.root, i+1)
 		}
-		if err := tree.pager.close(); err != nil {
+		if err := tree.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPutGet(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.tdb")
+	for i := range 2 {
+		tree, err := OpenBtree(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			for _, record := range testRecords {
+				if err := tree.Put(record.key, record.value); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for _, record := range testRecords {
+			val, err := tree.Get(record.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(record.value, val) {
+				t.Fatalf("inserted value doesnt, got %s, want %s: after opening %d times(s)", val, record.value, i+1)
+			}
+		}
+		_, err = tree.Get([]byte("missing_key"))
+		if !errors.Is(err, ErrKeyNotFound) {
+			t.Fatalf("wrong error for unexisting key: got %v, want %v", err, ErrKeyNotFound)
+		}
+		if err := tree.Close(); err != nil {
 			t.Fatal(err)
 		}
 	}

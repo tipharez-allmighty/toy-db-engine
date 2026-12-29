@@ -15,6 +15,7 @@ var testRecords = []record{
 	{[]byte("1"), []byte("one")},
 	{[]byte("2"), []byte("two")},
 	{[]byte("5"), []byte("five")},
+	{[]byte("7"), []byte("seven")},
 }
 
 func insertTestRecords(t *testing.T, p *page, records []record) {
@@ -28,15 +29,16 @@ func insertTestRecords(t *testing.T, p *page, records []record) {
 
 func TestPage(t *testing.T) {
 	p := newPage()
-	if got := p.getFreeSpace(); got != 4092 {
-		t.Fatalf("wrong size, new page should have 4 byte header %v != 4096 - 4", got)
+	withoutHeader := pageSize - headerSize
+	if got := p.getFreeSpace(); got != withoutHeader {
+		t.Fatalf("wrong size, new page should have %v byte header: got %v, want %v", headerSize, got, withoutHeader)
 	}
 	p.setCellCount(1)
 	p.setCellStart(4090)
-	// slotsEnd = 4 + 1 × 2 = 6
-	// free     = 4090 - 6  = 4084
-	if got := p.getFreeSpace(); got != 4084 {
-		t.Fatalf("got %v free bytes, want 4084", got)
+	// slotsEnd = 10 + 1 × 2 = 12
+	// free     = 4090 - 12  = 4078
+	if got := p.getFreeSpace(); got != 4078 {
+		t.Fatalf("got %v free bytes, want %v", got, 4078)
 	}
 }
 
@@ -156,6 +158,35 @@ func TestInsertDefragment(t *testing.T) {
 	storedKey, storedVal = p.getCell(i)
 	if !bytes.Equal(bigKeyToPreserve, storedKey) || !bytes.Equal(bigVal, storedVal) {
 		t.Fatalf("failed to preserve big key value pair: got %s:%s, want %s:%s", storedKey, storedVal, bigKeyToPreserve, bigVal)
+	}
+}
+
+func TestSplit(t *testing.T) {
+	p := newPage()
+	insertTestRecords(t, p, testRecords)
+	p.setPageType(1)
+	middle := int(p.getCellCount()) / 2
+	right, err := p.split()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := int(p.getCellCount()); got != middle {
+		t.Fatalf("cell count is %v, want %v", got, middle)
+	}
+	if p.getPageType() != right.getPageType() {
+		t.Fatalf("page types should match, got %v != %v", p.getPageType(), right.getPageType())
+	}
+	for i, record := range testRecords[middle:] {
+		key, val := right.getCell(i)
+		if !bytes.Equal(key, record.key) || !bytes.Equal(val, record.value) {
+			t.Fatalf("right: got %s:%s, want %s:%s", key, val, record.key, record.value)
+		}
+	}
+	for i, record := range testRecords[:middle] {
+		key, val := p.getCell(i)
+		if !bytes.Equal(key, record.key) || !bytes.Equal(val, record.value) {
+			t.Fatalf("left: got %s:%s, want %s:%s", key, val, record.key, record.value)
+		}
 	}
 }
 
