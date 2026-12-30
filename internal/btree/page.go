@@ -19,8 +19,9 @@ const (
 )
 
 var (
-	errPageNotFound = errors.New("page not found")
-	errPageFull     = errors.New("page is full")
+	errPageNotFound    = errors.New("page not found")
+	errPageFull        = errors.New("page is full")
+	errNotInternalNode = errors.New("page is not internal node")
 )
 
 // Page layout:
@@ -71,6 +72,19 @@ func (p *page) setNextLeaf(id pageID) {
 func (p *page) getFreeSpace() int {
 	slotsEnd := headerSize + int(p.getCellCount())*slotSize
 	return int(p.getCellStart()) - slotsEnd
+}
+
+func (p *page) getMiddle() int {
+	half := (pageSize - headerSize - p.getFreeSpaceAfterDefragment()) / 2
+	middle, size := 0, 0
+	for {
+		key, val := p.getCell(middle)
+		size += slotSize + cellHeaderSize + len(key) + len(val)
+		if size > half {
+			return middle
+		}
+		middle++
+	}
 }
 
 func (p *page) getSlot(i int) uint16 {
@@ -198,7 +212,7 @@ func (p *page) defragment() error {
 func (p *page) split() (*page, error) {
 	right := newPage()
 	cellCount := int(p.getCellCount())
-	middle := cellCount / 2
+	middle := p.getMiddle()
 	for i := middle; i < cellCount; i++ {
 		key, val := p.getCell(i)
 		if err := right.insert(key, val); err != nil {
@@ -211,6 +225,18 @@ func (p *page) split() (*page, error) {
 		return nil, err
 	}
 	return right, nil
+}
+
+func (p *page) findChild(key []byte) (pageID, error) {
+	if p.getPageType() != 1 {
+		return 0, errNotInternalNode
+	}
+	i, found := p.search(key)
+	if !found {
+		i--
+	}
+	_, id := p.getCell(i)
+	return pageID(binary.LittleEndian.Uint32(id)), nil
 }
 
 func newPage() *page {

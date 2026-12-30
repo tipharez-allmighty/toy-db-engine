@@ -104,12 +104,31 @@ func OpenBtree(path string) (tree *Btree, err error) {
 	return &Btree{p, m.root}, nil
 }
 
+func (b *Btree) findLeaf(key []byte) (*page, []pageID, error) {
+	var path []pageID
+	curID := b.root
+	for {
+		path = append(path, curID)
+		data, err := b.pager.readPage(curID)
+		if err != nil {
+			return nil, nil, err
+		}
+		p := &page{data}
+		if p.getPageType() == 0 {
+			return p, path, nil
+		}
+		curID, err = p.findChild(key)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+}
+
 func (b *Btree) Get(key []byte) ([]byte, error) {
-	data, err := b.pager.readPage(b.root)
+	p, _, err := b.findLeaf(key)
 	if err != nil {
 		return nil, err
 	}
-	p := &page{data}
 	i, found := p.search(key)
 	if !found {
 		return nil, ErrKeyNotFound
