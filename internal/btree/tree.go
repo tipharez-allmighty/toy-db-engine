@@ -1,6 +1,7 @@
 package btree
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -9,11 +10,14 @@ import (
 const (
 	magic         uint32 = 0x544F5944 // "TOYD"
 	formatVersion uint32 = 1
+	// Quarter of full size page considering all metadata and 4 bytes for PageID
+	maxRecordSize int = (pageSize-headerSize)/4 - slotSize - cellHeaderSize - 4
 )
 
 var (
-	ErrWrongMetadata = errors.New("wrong metadata")
-	ErrKeyNotFound   = errors.New("key not found")
+	ErrWrongMetadata  = errors.New("wrong metadata")
+	ErrKeyNotFound    = errors.New("key not found")
+	ErrRecordTooLarge = fmt.Errorf("record is larger than %d", maxRecordSize)
 )
 
 // Page 0 layout:
@@ -138,13 +142,112 @@ func (b *Btree) Get(key []byte) ([]byte, error) {
 }
 
 func (b *Btree) Put(key, value []byte) error {
-	data, err := b.pager.readPage(b.root)
+	if len(key)+len(value) > maxRecordSize {
+		return ErrRecordTooLarge
+	}
+	p, path, err := b.findLeaf(key)
 	if err != nil {
 		return err
 	}
-	p := &page{data}
-	if err := p.insert(key, value); err != nil {
+	// Adding to or spliting leaf node
+	leafID := path[len(path)-1]
+	path = path[:len(path)-1]
+	err = p.insert(key, value)
+	if err == nil {
+		return b.pager.writePage(leafID, p.data)
+	}
+	if !errors.Is(err, errPageFull) {
 		return err
 	}
-	return b.pager.writePage(b.root, p.data)
+	right, err := p.split()
+	if err != nil {
+		return err
+	}
+	rKey, _ := right.getCell(0)
+	cmp := bytes.Compare(key, rKey)
+	if cmp < 0 {
+		if err := p.insert(key, value); err != nil {
+			return err
+		}
+	} else {
+		if err := right.insert(key, value); err != nil {
+			return err
+		}
+	}
+	rightID, err := b.pager.allocate()
+	if err != nil {
+		return err
+	}
+	if err := b.pager.writePage(rightID, right.data); err != nil {
+		return err
+	}
+	if err := b.pager.writePage(leafID, p.data); err != nil {
+		return err
+	}
+	// Adding to or spliting internal node
+	for i := len(path) - 1; i >= 0; i-- {
+		intNodeID := path[i]
+		data, err := b.pager.readPage(intNodeID)
+		if err != nil {
+			return err
+		}
+		intPage := &page{data}
+		valPageID := binary.LittleEndian.AppendUint32(nil, uint32(rightID))
+		err = intPage.insert(rKey, valPageID)
+		if err == nil {
+			return b.pager.writePage(intNodeID, intPage.data)
+		}
+		if !errors.Is(err, errPageFull) {
+			return err
+		}
+		intRight, err := intPage.split()
+		if err != nil {
+			return err
+		}
+		intRightKey, _ := intRight.getCell(0)
+		cmp := bytes.Compare(rKey, intRightKey)
+		if cmp < 0 {
+			if err := intPage.insert(rKey, valPageID); err != nil {
+				return err
+			}
+		} else {
+			if err := intRight.insert(rKey, valPageID); err != nil {
+				return err
+			}
+		}
+		intRightID, err := b.pager.allocate()
+		if err != nil {
+			return err
+		}
+		if err := b.pager.writePage(intRightID, intRight.data); err != nil {
+			return err
+		}
+		if err := b.pager.writePage(intNodeID, intPage.data); err != nil {
+			return err
+		}
+		rKey = intRightKey
+		rightID = intRightID
+	}
+	// New page for a root, in case it doesnt exist or all internal nodes are full
+	rootPage := newPage()
+	rootPage.setPageType(1)
+	if err := rootPage.insert([]byte(""), binary.LittleEndian.AppendUint32(nil, uint32(b.root))); err != nil {
+		return err
+	}
+	if err := rootPage.insert(rKey, binary.LittleEndian.AppendUint32(nil, uint32(rightID))); err != nil {
+		return err
+	}
+	rootPageID, err := b.pager.allocate()
+	if err != nil {
+		return err
+	}
+	if err := b.pager.writePage(rootPageID, rootPage.data); err != nil {
+		return err
+	}
+	m := meta{magic, formatVersion, pageSize, rootPageID}
+	if err := b.pager.writePage(0, m.encode()); err != nil {
+		return err
+	}
+	b.root = rootPageID
+	return nil
 }
