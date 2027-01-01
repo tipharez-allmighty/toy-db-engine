@@ -35,10 +35,10 @@ func TestPage(t *testing.T) {
 	}
 	p.setCellCount(1)
 	p.setCellStart(4090)
-	// slotsEnd = 10 + 1 × 2 = 12
-	// free     = 4090 - 12  = 4078
-	if got := p.getFreeSpace(); got != 4078 {
-		t.Fatalf("got %v free bytes, want %v", got, 4078)
+	// slotsEnd = 26 + 1 × 2 = 28
+	// free     = 4090 - 28 = 4062
+	if got := p.getFreeSpace(); got != 4062 {
+		t.Fatalf("got %v free bytes, want %v", got, 4062)
 	}
 }
 
@@ -120,6 +120,28 @@ func TestInsertOrder(t *testing.T) {
 	}
 }
 
+func TestDefragment(t *testing.T) {
+	p := newPage()
+	checkSum := uint32(11)
+	lsn := uint64(22)
+	nextPageID := pageID(33)
+	prevLeafID := pageID(44)
+	p.setCheckSum(checkSum)
+	p.setLSN(lsn)
+	p.setNextPage(nextPageID)
+	p.setPrevLeaf(prevLeafID)
+	if err := p.defragment(); err != nil {
+		t.Fatal(err)
+	}
+	if p.getCheckSum() != checkSum || p.getLSN() != lsn || p.getNextPage() != nextPageID || p.getPrevLeaf() != prevLeafID {
+		t.Fatalf("header changed after defragmentation: checksum got %v, want %v; lsn got %v, want %v; nextPage got %v, want %v; prevLeaf got %v, want %v",
+			p.getCheckSum(), checkSum,
+			p.getLSN(), lsn,
+			p.getNextPage(), nextPageID,
+			p.getPrevLeaf(), prevLeafID)
+	}
+}
+
 func TestInsertDefragment(t *testing.T) {
 	p := newPage()
 	bigVal := bytes.Repeat([]byte("x"), 3000)
@@ -164,7 +186,7 @@ func TestInsertDefragment(t *testing.T) {
 func TestSplit(t *testing.T) {
 	p := newPage()
 	insertTestRecords(t, p, testRecords)
-	p.setPageType(1)
+	p.setPageType(pageTypeInternal)
 	middle := int(p.getCellCount()) / 2
 	right, err := p.split()
 	if err != nil {

@@ -8,14 +8,20 @@ import (
 )
 
 const (
-	cellCountOffset = 0
-	cellStartOffset = 2
-	pageTypeOffset  = 4
-	nextLeafOffset  = 6
-	headerSize      = 10
-	slotSize        = 2
-	cellHeaderSize  = 4
-	pageSize        = 4096
+	cellCountOffset  = 0
+	cellStartOffset  = 2
+	pageTypeOffset   = 4
+	nextPageOffset   = 6
+	checkSumOffset   = 10
+	lsnOffset        = 14
+	prevLeafOffset   = 22
+	headerSize       = 26
+	slotSize         = 2
+	cellHeaderSize   = 4
+	pageSize         = 4096
+	pageTypeInternal = 1
+	pageTypeLeaf     = 2
+	pageTypeOverflow = 3
 )
 
 var (
@@ -26,13 +32,14 @@ var (
 
 // Page layout:
 //
-//	0-1  cellCount  number of records
-//	2-3  cellStart  where the records begin
-//	4-5  pageType   0 = leaf, 1 = internal
-//	6-9  nextLeaf   page ID of the next leaf, 0 = none
-//	10-  slots, 2 bytes each, in key order
-//	...  free space
-//	...  records, up to the end of the page
+// 0-1    cellCount
+// 2-3    cellStart
+// 4-5    pageType   1 = internal, 2 = leaf, 3 = overflow
+// 6-9    nextPage   next leaf or next overflow page, 0 = none
+// 10-13  checksum
+// 14-21  lsn
+// 22-25  prevLeaf   0 = none
+// 26-    slots, or a piece of the value in an overflow page
 type page struct {
 	data []byte
 }
@@ -61,12 +68,36 @@ func (p *page) setPageType(t uint16) {
 	binary.LittleEndian.PutUint16(p.data[pageTypeOffset:], t)
 }
 
-func (p *page) getNextLeaf() pageID {
-	return pageID(binary.LittleEndian.Uint32(p.data[nextLeafOffset:]))
+func (p *page) getNextPage() pageID {
+	return pageID(binary.LittleEndian.Uint32(p.data[nextPageOffset:]))
 }
 
-func (p *page) setNextLeaf(id pageID) {
-	binary.LittleEndian.PutUint32(p.data[nextLeafOffset:], uint32(id))
+func (p *page) setNextPage(id pageID) {
+	binary.LittleEndian.PutUint32(p.data[nextPageOffset:], uint32(id))
+}
+
+func (p *page) getCheckSum() uint32 {
+	return binary.LittleEndian.Uint32(p.data[checkSumOffset:])
+}
+
+func (p *page) setCheckSum(checkSum uint32) {
+	binary.LittleEndian.PutUint32(p.data[checkSumOffset:], checkSum)
+}
+
+func (p *page) getLSN() uint64 {
+	return binary.LittleEndian.Uint64(p.data[lsnOffset:])
+}
+
+func (p *page) setLSN(lsn uint64) {
+	binary.LittleEndian.PutUint64(p.data[lsnOffset:], lsn)
+}
+
+func (p *page) getPrevLeaf() pageID {
+	return pageID(binary.LittleEndian.Uint32(p.data[prevLeafOffset:]))
+}
+
+func (p *page) setPrevLeaf(id pageID) {
+	binary.LittleEndian.PutUint32(p.data[prevLeafOffset:], uint32(id))
 }
 
 func (p *page) getFreeSpace() int {
@@ -196,8 +227,7 @@ func (p *page) search(key []byte) (int, bool) {
 
 func (p *page) defragment() error {
 	buffPage := newPage()
-	buffPage.setPageType(p.getPageType())
-	buffPage.setNextLeaf(p.getNextLeaf())
+	copy(buffPage.data[pageTypeOffset:headerSize], p.data[pageTypeOffset:headerSize])
 	cellCount := int(p.getCellCount())
 	for i := range cellCount {
 		key, val := p.getCell(i)
@@ -228,7 +258,7 @@ func (p *page) split() (*page, error) {
 }
 
 func (p *page) findChild(key []byte) (pageID, error) {
-	if p.getPageType() != 1 {
+	if p.getPageType() != pageTypeInternal {
 		return 0, errNotInternalNode
 	}
 	i, found := p.search(key)

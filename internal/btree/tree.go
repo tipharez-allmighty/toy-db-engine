@@ -9,7 +9,7 @@ import (
 
 const (
 	magic         uint32 = 0x544F5944 // "TOYD"
-	formatVersion uint32 = 1
+	formatVersion uint8  = 1
 	// Quarter of full size page considering all metadata and 4 bytes for PageID
 	maxRecordSize int = (pageSize-headerSize)/4 - slotSize - cellHeaderSize - 4
 )
@@ -23,22 +23,31 @@ var (
 // Page 0 layout:
 //
 //	0-3    magic
-//	4-7    version
-//	8-11   pageSize
-//	12-15  root
+//	4      version
+//	5-8    pageSize
+//	9-12   checksum
+//	13-20  lsn
+//	21-24  root
+//	25-28  firstFree
 type meta struct {
-	magic    uint32
-	version  uint32
-	pageSize uint32
-	root     pageID
+	magic     uint32
+	version   uint8
+	pageSize  uint32
+	checkSum  uint32
+	lsn       uint64
+	root      pageID
+	firstFree pageID
 }
 
 func (m meta) encode() []byte {
 	buf := make([]byte, pageSize)
 	binary.LittleEndian.PutUint32(buf[0:4], m.magic)
-	binary.LittleEndian.PutUint32(buf[4:8], m.version)
-	binary.LittleEndian.PutUint32(buf[8:12], m.pageSize)
-	binary.LittleEndian.PutUint32(buf[12:16], uint32(m.root))
+	buf[4] = m.version
+	binary.LittleEndian.PutUint32(buf[5:9], m.pageSize)
+	binary.LittleEndian.PutUint32(buf[9:13], m.checkSum)
+	binary.LittleEndian.PutUint64(buf[13:21], m.lsn)
+	binary.LittleEndian.PutUint32(buf[21:25], uint32(m.root))
+	binary.LittleEndian.PutUint32(buf[25:29], uint32(m.firstFree))
 	return buf
 }
 
@@ -47,24 +56,28 @@ func decodeMeta(buf []byte) (meta, error) {
 	if m != magic {
 		return meta{}, fmt.Errorf("not a toy db file: %w", ErrWrongMetadata)
 	}
-	ver := binary.LittleEndian.Uint32(buf[4:8])
+	ver := buf[4]
 	if ver != formatVersion {
 		return meta{}, fmt.Errorf("wrong version format, got %v, want %v: %w", ver, formatVersion, ErrWrongMetadata)
 	}
-	pSize := binary.LittleEndian.Uint32(buf[8:12])
+	pSize := binary.LittleEndian.Uint32(buf[5:9])
 	if pSize != pageSize {
 		return meta{}, fmt.Errorf("wrong page size, got %v, want %v: %w", pSize, pageSize, ErrWrongMetadata)
 	}
-	root := binary.LittleEndian.Uint32(buf[12:16])
+	checkSum := binary.LittleEndian.Uint32(buf[9:13])
+	lsn := binary.LittleEndian.Uint64(buf[13:21])
+	root := binary.LittleEndian.Uint32(buf[21:25])
 	if root == 0 {
 		return meta{}, fmt.Errorf("root page is not set, root id can't be 0: %w", ErrWrongMetadata)
 	}
-	return meta{m, ver, pSize, pageID(root)}, nil
+	firstFree := binary.LittleEndian.Uint32(buf[25:29])
+	return meta{m, ver, pSize, checkSum, lsn, pageID(root), pageID(firstFree)}, nil
 }
 
 type Btree struct {
-	pager *pager
-	root  pageID
+	pager     *pager
+	root      pageID
+	firstFree pageID
 }
 
 func (b *Btree) Close() error {
@@ -92,21 +105,26 @@ func OpenBtree(path string) (tree *Btree, err error) {
 		if err != nil {
 			return nil, err
 		}
-		return &Btree{p, m.root}, nil
+		return &Btree{p, m.root, m.firstFree}, nil
 	}
 	id, err := p.allocate()
 	if err != nil {
 		return nil, err
 	}
-	if err := p.writePage(id, newPage().data); err != nil {
+	rootPage := newPage()
+	rootPage.setPageType(pageTypeLeaf)
+	if err := p.writePage(id, rootPage.data); err != nil {
 		return nil, err
 	}
-	m := meta{magic, formatVersion, pageSize, id}
+	m := meta{magic, formatVersion, pageSize, 0, 0, id, 0}
 	if err := p.writePage(0, m.encode()); err != nil {
 		return nil, err
 	}
-	return &Btree{p, m.root}, nil
+	return &Btree{p, m.root, m.firstFree}, nil
 }
+
+//nolint:unused
+func (b *Btree) writeOverflow(value []byte) (pageID, error) { return pageID(0), nil }
 
 func (b *Btree) findLeaf(key []byte) (*page, []pageID, error) {
 	var path []pageID
@@ -118,7 +136,7 @@ func (b *Btree) findLeaf(key []byte) (*page, []pageID, error) {
 			return nil, nil, err
 		}
 		p := &page{data}
-		if p.getPageType() == 0 {
+		if p.getPageType() == pageTypeLeaf {
 			return p, path, nil
 		}
 		curID, err = p.findChild(key)
@@ -230,7 +248,7 @@ func (b *Btree) Put(key, value []byte) error {
 	}
 	// New page for a root, in case it doesnt exist or all internal nodes are full
 	rootPage := newPage()
-	rootPage.setPageType(1)
+	rootPage.setPageType(pageTypeInternal)
 	if err := rootPage.insert([]byte(""), binary.LittleEndian.AppendUint32(nil, uint32(b.root))); err != nil {
 		return err
 	}
@@ -244,7 +262,7 @@ func (b *Btree) Put(key, value []byte) error {
 	if err := b.pager.writePage(rootPageID, rootPage.data); err != nil {
 		return err
 	}
-	m := meta{magic, formatVersion, pageSize, rootPageID}
+	m := meta{magic, formatVersion, pageSize, 0, 0, rootPageID, b.firstFree}
 	if err := b.pager.writePage(0, m.encode()); err != nil {
 		return err
 	}
